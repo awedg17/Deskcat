@@ -67,7 +67,7 @@ class CatWindow(QWidget):
         self.setWindowFlags(
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         )
-        # self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setMouseTracking(True)
@@ -105,44 +105,29 @@ class CatWindow(QWidget):
     # ===== WINDOW CHROME / REMINDER PANEL =====
 
     def open_reminder(self):
-        print("OPEN")
         if self.reminder_panel.isVisible():
-            self.reminder_panel.hide()
-            self.cat.state.reminder_open = False
-            self.canvas.update()
+            self.close_reminder()
             return
 
-        panel_w = self.reminder_panel.width()
-        panel_h = self.reminder_panel.height()
-
-        x = (self.width() - panel_w) // 2
-        y = 20
-
-        self.reminder_panel.move(x, y)
-
-        print(self.reminder_panel.geometry())
+        self.position_reminder()
 
         self.cat.state.reminder_open = True
 
         self.reminder_panel.show()
-        self.reminder_panel.repaint()
         self.reminder_panel.raise_()
 
         self.canvas.update()
-        
+
     def close_reminder(self):
-        if self.reminder_window:
-            self.reminder_window.hide()
+        self.reminder_panel.hide()
 
         self.cat.state.reminder_open = False
         self.cat.state.dirty = True
-        
-    def position_reminder(self):
-        if self.reminder_window is None:
-            return
+        self.canvas.update()
 
-        panel_w = self.reminder_window.width()
-        panel_h = self.reminder_window.height()
+    def position_reminder(self):
+        panel_w = self.reminder_panel.width()
+        panel_h = self.reminder_panel.height()
 
         cat_x = self.x()
         cat_y = self.y()
@@ -153,16 +138,11 @@ class CatWindow(QWidget):
         new_x = cat_x + (self.width() - panel_w) // 2
         new_y = cat_y - panel_h - 10
 
-
         # kalau keluar layar atas
         if new_y < screen.top():
             new_y = cat_y + self.height() + 10
 
-
-        self.reminder_window.move(
-            new_x,
-            new_y
-        )
+        self.reminder_panel.move(new_x, new_y)
 
     # ===== WINDOW INTERACTION =====
 
@@ -177,6 +157,8 @@ class CatWindow(QWidget):
     def mouseMoveEvent(self, event) -> None:
         if self._drag_start is not None and event.buttons() == Qt.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_start)
+            if self.reminder_panel.isVisible():
+                self.position_reminder()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self._drag_start is not None:
