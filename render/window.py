@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QTimer, QAbstractNativeEventFilter
 from PySide6.QtWidgets import QWidget
 
 from ui.reminder_window import ReminderPanel
+from ui.notification_bubble import NotificationBubble
 from render.canvas import CatCanvas
 
 from core.constants import FRAME_INTERVAL_MS
@@ -51,6 +52,10 @@ class CatWindow(QWidget):
         self._drag_start = None
         self.reminder_panel = ReminderPanel(self)
         self.reminder_panel.hide()
+        self.reminder_panel.close_requested.connect(self.close_reminder)
+        self.reminder_panel.task_added.connect(self._show_task_notification)
+
+        self.notification_bubble = NotificationBubble(self)
 
         # Body width in pixels drives the whole composite size.
         self._body_w = int(64 * settings.scale)
@@ -113,34 +118,90 @@ class CatWindow(QWidget):
 
         self.cat.state.reminder_open = True
 
-        self.reminder_panel.show()
-        self.reminder_panel.raise_()
+        self.reminder_panel.show_animated()
 
         self.canvas.update()
 
     def close_reminder(self):
-        self.reminder_panel.hide()
+        self.reminder_panel.hide_animated()
 
         self.cat.state.reminder_open = False
         self.cat.state.dirty = True
         self.canvas.update()
 
+    def _show_task_notification(self, title: str, date: str):
+        bubble = self.notification_bubble
+        bubble.set_text(f"{date}  ·  {title}")
+        self._position_above_anchor(bubble)
+        bubble.reveal()
+
+    def _position_above_anchor(self, widget) -> None:
+        """Position widget (a bubble/toast) above whichever is currently
+        the topmost DeskCat element: the reminder panel if it's open,
+        otherwise the cat sprite itself. Same above-only-with-fallback
+        rule as position_reminder, just anchored differently."""
+        w = widget.width()
+        h = widget.height()
+
+        if self.reminder_panel.isVisible():
+            anchor_x = self.reminder_panel.x()
+            anchor_y = self.reminder_panel.y()
+            anchor_w = self.reminder_panel.width()
+        else:
+            sprite_local = self.canvas.sprite_rect()
+            anchor_x = self.x() + sprite_local.x()
+            anchor_y = self.y() + sprite_local.y()
+            anchor_w = sprite_local.width()
+
+        screen = self.screen().availableGeometry()
+        space_above = anchor_y - screen.top()
+
+        if space_above >= h + self.REMINDER_GAP:
+            new_y = anchor_y - h - self.REMINDER_GAP
+        else:
+            new_y = anchor_y + self.REMINDER_GAP
+
+        new_x = anchor_x + (anchor_w - w) // 2
+
+        new_x = max(screen.left(), min(new_x, screen.right() - w))
+        new_y = max(screen.top(), min(new_y, screen.bottom() - h))
+
+        widget.move(new_x, new_y)
+
+    REMINDER_GAP = 8
+
     def position_reminder(self):
         panel_w = self.reminder_panel.width()
         panel_h = self.reminder_panel.height()
 
-        cat_x = self.x()
-        cat_y = self.y()
+        # Anchor on the actual visible cat sprite, not this window's
+        # oversized 520x700 bounding box (which has empty headroom above
+        # the cat for animations) — otherwise "above/below the cat" is
+        # measured against the wrong rectangle and the panel can end up
+        # overlapping the sprite or drifting from the real screen edges.
+        sprite_local = self.canvas.sprite_rect()
+        sprite_x = self.x() + sprite_local.x()
+        sprite_y = self.y() + sprite_local.y()
+        sprite_w = sprite_local.width()
+        sprite_h = sprite_local.height()
+        sprite_bottom = sprite_y + sprite_h
 
         screen = self.screen().availableGeometry()
+        space_above = sprite_y - screen.top()
 
-        # coba tampil di atas dulu
-        new_x = cat_x + (self.width() - panel_w) // 2
-        new_y = cat_y - panel_h - 10
+        # Always prefer above the cat; only drop below when the panel
+        # genuinely doesn't fit above, never based on which side has
+        # more room.
+        if space_above >= panel_h + self.REMINDER_GAP:
+            new_y = sprite_y - panel_h - self.REMINDER_GAP
+        else:
+            new_y = sprite_bottom + self.REMINDER_GAP
 
-        # kalau keluar layar atas
-        if new_y < screen.top():
-            new_y = cat_y + self.height() + 10
+        new_x = sprite_x + (sprite_w - panel_w) // 2
+
+        # Clamp so the panel never lands partially off-screen.
+        new_x = max(screen.left(), min(new_x, screen.right() - panel_w))
+        new_y = max(screen.top(), min(new_y, screen.bottom() - panel_h))
 
         self.reminder_panel.move(new_x, new_y)
 

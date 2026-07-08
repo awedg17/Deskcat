@@ -16,12 +16,12 @@ class CatCanvas(QWidget):
         self._body_w = body_w
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, False)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+    def _layout(self, state):
+        """Compute the body/head pixmaps and their local rects.
 
-        state = self.cat.state
+        Shared by paintEvent and sprite_rect() so hit-testing/positioning
+        code never drifts out of sync with what's actually drawn.
+        """
         loader = self.cat.sprite_loader
 
         body_name = (
@@ -38,31 +38,76 @@ class CatCanvas(QWidget):
 
         body = loader.get(body_name, self._body_w)
         if body.isNull():
-            painter.end()
-            return
+            return None
 
         # Body anchored bottom-center; scroll stretch changes its height.
         stretch = int(state.stretch_offset * 0.12)
         body_h = max(1, body.height() + stretch)
         body_x = (self.width() - self._body_w) // 2
         body_y = self.height() - body_h - 20
-        painter.drawPixmap(QRect(body_x, body_y, self._body_w, body_h), body)
+        body_rect = QRect(body_x, body_y, self._body_w, body_h)
 
-        # Head rides on the body top.
         head_name = f"head_{self._head_state(state)}"
         head_w = int(self._body_w * anchor.head_width)
         head = loader.get(head_name, head_w)
+        head_rect = None
         if not head.isNull():
             head_h = head.height()
             head_x = body_x + int(self._body_w * anchor.head_cx) - head_w // 2
             head_y = body_y - head_h + int(head_h * anchor.head_overlap)
-            painter.drawPixmap(QRect(head_x, head_y, head_w, head_h), head)
+            head_rect = QRect(head_x, head_y, head_w, head_h)
+
+        return {
+            "body": body,
+            "body_rect": body_rect,
+            "head": head,
+            "head_rect": head_rect,
+        }
+
+    def sprite_rect(self) -> QRect:
+        """Local bounding rect of the actual visible cat sprite (body +
+        head), as opposed to this widget's full oversized canvas rect."""
+        layout = self._layout(self.cat.state)
+        if layout is None:
+            return QRect(0, 0, 0, 0)
+
+        rect = layout["body_rect"]
+        if layout["head_rect"] is not None:
+            rect = rect.united(layout["head_rect"])
+        return rect
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+
+        # Clear the previous frame first. Without this, semi-transparent
+        # sprite edges (e.g. the collar) never get wiped under the
+        # translucent top-level window and visually accumulate frame
+        # over frame instead of being replaced.
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.fillRect(self.rect(), Qt.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+        state = self.cat.state
+        layout = self._layout(state)
+        if layout is None:
+            painter.end()
+            return
+
+        body_rect = layout["body_rect"]
+        painter.drawPixmap(body_rect, layout["body"])
+
+        if layout["head_rect"] is not None:
+            painter.drawPixmap(layout["head_rect"], layout["head"])
 
         # Draw paws with animation offset while typing
-        # self._draw_paws(painter, body_x, body_y, state)
+        # self._draw_paws(painter, body_rect.x(), body_rect.y(), state)
 
         # Draw particles (hearts only)
-        self._draw_particles(painter, body_x + self._body_w // 2, body_y)
+        self._draw_particles(
+            painter, body_rect.x() + self._body_w // 2, body_rect.y()
+        )
         painter.end()
 
     @staticmethod
